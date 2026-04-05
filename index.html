@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>타임 타이머 - 슬림 베젤 디자인</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap');
+        
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f8fafc;
+            overflow: hidden;
+        }
+
+        .touch-none {
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        .inner-shadow {
+            box-shadow: inset 0 10px 30px rgba(0, 0, 0, 0.08);
+        }
+
+        /* 시계 케이스 크기 최적화 (베젤을 줄여서 시계판을 더 키움) */
+        .timer-case-size {
+            width: 80vh;
+            height: 80vh;
+            max-width: 95vw;
+            max-height: 95vw;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col items-center justify-between py-6 px-4">
+
+    <!-- 상단: 아날로그 시계판 영역 (베젤 슬림화) -->
+    <div class="flex-1 flex items-center justify-center w-full">
+        <div id="timer-case" class="timer-case-size bg-[#475569] p-[1.5%] rounded-[12%] shadow-2xl relative touch-none flex items-center justify-center border-4 border-white/10">
+            
+            <!-- 하얀색 시계판 (내부 여백 최소화) -->
+            <div class="bg-[#ffffff] w-full h-full rounded-[10%] relative inner-shadow overflow-hidden border-[2px] border-gray-100">
+                
+                <!-- 하단 브랜드 텍스트 -->
+                <div class="absolute bottom-[4%] left-0 right-0 text-center text-[1vh] font-bold text-gray-300 tracking-[0.6em] pointer-events-none z-10">
+                    TIME TIMER
+                </div>
+
+                <!-- 눈금과 숫자를 그릴 SVG -->
+                <svg viewBox="-100 -100 200 200" class="absolute inset-0 w-full h-full pointer-events-none z-10" id="ticks-svg"></svg>
+                
+                <!-- 빨간색 디스크 (크기 키움: 74% -> 80%) -->
+                <div class="absolute inset-0 m-auto rounded-full overflow-hidden" style="width: 80%; height: 80%;" id="disk-container">
+                    <div id="red-disk" class="w-full h-full" style="background: conic-gradient(transparent 0deg, transparent 210deg, #dd3026 210deg, #dd3026 360deg);"></div>
+                </div>
+                
+                <!-- 중앙 회전축 노브 -->
+                <div class="absolute inset-0 m-auto w-[8%] h-[8%] bg-[#f1f5f9] rounded-full shadow-lg pointer-events-none z-20 flex items-start justify-center border border-white">
+                    <div class="w-[15%] h-[35%] bg-gray-300 -mt-[10%] rounded-full"></div>
+                </div>
+
+                <!-- 드래그 상호작용 레이어 -->
+                <div id="interaction-layer" class="absolute inset-0 z-30 cursor-crosshair"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 하단: 디지털 시간 및 컨트롤 영역 -->
+    <div class="w-full max-w-md flex flex-col items-center gap-4 pb-2">
+        <!-- 디지털 시간 표시 -->
+        <div class="bg-white px-8 py-3 rounded-2xl shadow-sm border border-gray-100">
+            <div class="text-5xl sm:text-6xl font-mono font-bold text-gray-800 tracking-tighter" id="time-display">25:00</div>
+        </div>
+        
+        <!-- 조작 버튼 -->
+        <div class="flex gap-4 items-center">
+            <button onclick="resetTimer()" class="bg-white text-gray-400 border border-gray-100 w-14 h-14 rounded-2xl hover:text-gray-600 hover:bg-gray-50 transition-all shadow-sm active:scale-90 flex items-center justify-center">
+                <i class="fas fa-redo-alt text-lg"></i>
+            </button>
+            
+            <button id="play-btn" onclick="toggleTimer()" class="bg-gray-900 text-white w-20 h-20 rounded-[1.5rem] flex items-center justify-center text-2xl hover:bg-black hover:scale-105 transition-all shadow-xl active:scale-95">
+                <i class="fas fa-play ml-1"></i>
+            </button>
+
+            <!-- 미세 조정 -->
+            <div class="flex flex-col gap-1">
+                <button onclick="adjustTime(60)" class="w-10 h-7 bg-white border border-gray-100 rounded-lg text-gray-500 hover:bg-gray-50 flex items-center justify-center text-[10px] shadow-sm"><i class="fas fa-plus"></i></button>
+                <button onclick="adjustTime(-60)" class="w-10 h-7 bg-white border border-gray-100 rounded-lg text-gray-500 hover:bg-gray-50 flex items-center justify-center text-[10px] shadow-sm"><i class="fas fa-minus"></i></button>
+            </div>
+        </div>
+    </div>
+
+    <audio id="alarm-sound" src="https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3"></audio>
+
+    <script>
+        let totalSeconds = 25 * 60;
+        let isRunning = false;
+        let timerId = null;
+
+        const redDisk = document.getElementById('red-disk');
+        const timeDisplay = document.getElementById('time-display');
+        const playBtn = document.getElementById('play-btn');
+        const alarm = document.getElementById('alarm-sound');
+        const layer = document.getElementById('interaction-layer');
+
+        function drawFace() {
+            const svg = document.getElementById('ticks-svg');
+            let svgContent = '';
+            
+            for (let i = 0; i <= 60; i++) {
+                let angleDeg = -90 - (i * 6);
+                let angleRad = angleDeg * Math.PI / 180;
+                
+                let isFive = i % 5 === 0;
+                let outerR = 98; // 눈금을 바깥쪽으로 더 밀어냄
+                let innerR = isFive ? 88 : 94;
+                
+                let x1 = Math.cos(angleRad) * innerR;
+                let y1 = Math.sin(angleRad) * innerR;
+                let x2 = Math.cos(angleRad) * outerR;
+                let y2 = Math.sin(angleRad) * outerR;
+                
+                svgContent += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#1e293b" stroke-width="${isFive ? 2 : 0.6}" stroke-linecap="round" />`;
+                
+                if (isFive && i < 60) {
+                    let textR = 78; // 숫자 위치도 조정
+                    let tx = Math.cos(angleRad) * textR;
+                    let ty = Math.sin(angleRad) * textR;
+                    svgContent += `<text x="${tx}" y="${ty}" fill="#1e293b" font-size="11" font-weight="900" text-anchor="middle" dy=".35em">${i}</text>`;
+                }
+            }
+            svg.innerHTML = svgContent;
+        }
+
+        function updateVisuals() {
+            let minutes = totalSeconds / 60;
+            let visualMinutes = Math.min(minutes, 60);
+            let startDeg = 360 - (visualMinutes * 6);
+            
+            if (visualMinutes <= 0) {
+                redDisk.style.background = 'transparent';
+            } else {
+                redDisk.style.background = `conic-gradient(transparent 0deg, transparent ${startDeg}deg, #dd3026 ${startDeg}deg, #dd3026 360deg)`;
+            }
+            
+            let m = Math.floor(totalSeconds / 60);
+            let s = totalSeconds % 60;
+            timeDisplay.textContent = `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+        }
+
+        let isDragging = false;
+
+        function handleMove(e) {
+            if (!isDragging && e.type !== 'mousedown' && e.type !== 'touchstart') return;
+            if (isRunning) return;
+            
+            let rect = layer.getBoundingClientRect();
+            let centerX = rect.left + rect.width / 2;
+            let centerY = rect.top + rect.height / 2;
+            
+            let clientX = e.touches ? e.touches[0].clientX : e.clientX;
+            let clientY = e.touches ? e.touches[0].clientY : e.clientY;
+            
+            let x = clientX - centerX;
+            let y = clientY - centerY;
+            
+            let deg = (Math.atan2(y, x) * 180 / Math.PI) + 90;
+            if (deg < 0) deg += 360;
+            
+            let ccwDeg = (360 - deg) % 360;
+            let minutes = Math.round(ccwDeg / 6);
+            if (minutes === 0 && x > 0) minutes = 60;
+            
+            totalSeconds = minutes * 60;
+            updateVisuals();
+        }
+
+        layer.addEventListener('mousedown', (e) => { isDragging = true; handleMove(e); });
+        window.addEventListener('mousemove', (e) => { if(isDragging) handleMove(e); });
+        window.addEventListener('mouseup', () => { isDragging = false; });
+        
+        layer.addEventListener('touchstart', (e) => { isDragging = true; handleMove(e); e.preventDefault(); }, { passive: false });
+        window.addEventListener('touchmove', (e) => { if(isDragging) handleMove(e); e.preventDefault(); }, { passive: false });
+        window.addEventListener('touchend', () => { isDragging = false; });
+
+        function toggleTimer() {
+            if (isRunning) {
+                clearInterval(timerId);
+                isRunning = false;
+                playBtn.innerHTML = '<i class="fas fa-play ml-1"></i>';
+            } else {
+                if (totalSeconds <= 0) return;
+                isRunning = true;
+                playBtn.innerHTML = '<i class="fas fa-pause"></i>';
+                timerId = setInterval(() => {
+                    totalSeconds--;
+                    updateVisuals();
+                    if (totalSeconds <= 0) {
+                        clearInterval(timerId);
+                        isRunning = false;
+                        playBtn.innerHTML = '<i class="fas fa-play ml-1"></i>';
+                        alarm.play();
+                        totalSeconds = 0;
+                        updateVisuals();
+                    }
+                }, 1000);
+            }
+        }
+
+        function resetTimer() {
+            clearInterval(timerId);
+            isRunning = false;
+            playBtn.innerHTML = '<i class="fas fa-play ml-1"></i>';
+            totalSeconds = 25 * 60;
+            updateVisuals();
+        }
+
+        function adjustTime(val) {
+            if (isRunning) return;
+            totalSeconds = Math.max(0, Math.min(3600, totalSeconds + val));
+            updateVisuals();
+        }
+
+        window.addEventListener('resize', drawFace);
+        drawFace();
+        updateVisuals();
+    </script>
+</body>
+</html>
